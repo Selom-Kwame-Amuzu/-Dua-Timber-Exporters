@@ -16,14 +16,47 @@ public class BatchTally {
     static final int RECORDS_PER_FILE = 60;
     static final Path DATA = Paths.get("data");
 
-    // Shared tallies. These are final, so they are safe to share... right?
-    final Map<String, Long> totals = new HashMap<>();   // kilograms loaded per vessel
-    long overweightContainers = 0;                                   // containers over their legal limit
-    final List<String> warnings = new ArrayList<>();     // one flag per overweight container
+    // Results of the last completed tally. Each tally run creates fresh per-task
+    // results that are merged only after all tasks complete.
+    Map<String, Long> totals = new HashMap<>();
+    long overweightContainers = 0;
+    List<String> warnings = new ArrayList<>();
 
     // Counts every log reader opened and closed. The stress mode reports them.
     static final AtomicInteger READERS_OPENED = new AtomicInteger();
     static final AtomicInteger READERS_CLOSED = new AtomicInteger();
+
+    static final class FileTally {
+        final Map<String, Long> totalsByVessel = new HashMap<>();
+        long overweightContainers = 0;
+        final List<String> warnings = new ArrayList<>();
+    }
+
+    static final class TallyResult {
+        final Map<String, Long> totalsByVessel = new HashMap<>();
+        long overweightContainers = 0;
+        final List<String> warnings = new ArrayList<>();
+        final Set<String> warningSeen = new HashSet<>();
+
+        void add(FileTally fileTally) {
+            fileTally.totalsByVessel.forEach((vessel, weight) ->
+                    totalsByVessel.merge(vessel, weight, Long::sum));
+            overweightContainers += fileTally.overweightContainers;
+            for (String warning : fileTally.warnings) {
+                if (warningSeen.add(warning)) {
+                    warnings.add(warning);
+                }
+            }
+        }
+
+        long grandTotal() {
+            long grand = 0;
+            for (long value : totalsByVessel.values()) {
+                grand += value;
+            }
+            return grand;
+        }
+    }
 
     public static void main(String[] args) throws Exception {
         String cmd = args.length > 0 ? args[0] : "run";
@@ -35,52 +68,79 @@ public class BatchTally {
         }
     }
 
-    // Read one log file and add its records to the shared tallies.
-    void processFile(Path f) {
+    // Read one log file and produce a local tally. No shared mutable state is updated.
+    static FileTally processFile(Path f) throws IOException {
+        FileTally result = new FileTally();
         try (BufferedReader r = openLog(f)) {
             String line;
+            int lineNo = 0;
             while ((line = r.readLine()) != null) {
-                String[] p = line.split(",");
-                String key = p[0];
-                String id = p[1];
-                String type = p[2];
-                long value = Long.parseLong(p[3]);
+                lineNo++;
+                final String key;
+                final String id;
+                final String type;
+                final long value;
+                try {
+                    String[] p = line.split(",");
+                    key = p[0];
+                    id = p[1];
+                    type = p[2];
+                    value = Long.parseLong(p[3]);
+                    if (!type.equals("DOMESTIC") && !type.equals("EXPORT")) {
+                        throw new IllegalArgumentException("Unknown consignment type: " + type);
+                    }
+                } catch (RuntimeException e) {
+                    throw new IllegalArgumentException("Malformed manifest record in " + f + " at line " + lineNo + ": " + line, e);
+                }
+
+                result.totalsByVessel.merge(key, value, Long::sum);
                 if (type.equals("DOMESTIC")) {
-                    totals.put(key, totals.getOrDefault(key, 0L) + value);
                     if (value > 28000) {
-                        overweightContainers = overweightContainers + 1;
-                        addWarning("Overweight: " + id + " on " + key + ", " + value + " kg (domestic limit 28000)");
+                        result.overweightContainers++;
+                        addWarning(result.warnings, "Overweight: " + id + " on " + key + ", " + value + " kg (domestic limit 28000)");
                     }
                 } else if (type.equals("EXPORT")) {
-                    totals.put(key, totals.getOrDefault(key, 0L) + value);
                     if (value > 26000) {
-                        overweightContainers = overweightContainers + 1;
-                        addWarning("Overweight: " + id + " on " + key + ", " + value + " kg (export limit 26000)");
+                        result.overweightContainers++;
+                        addWarning(result.warnings, "Overweight: " + id + " on " + key + ", " + value + " kg (export limit 26000)");
                     }
                 }
             }
         } catch (IOException e) {
-            System.out.println("could not read " + f + ": " + e.getMessage());
+            throw new IOException("Could not read manifest " + f + ": " + e.getMessage(), e);
         }
+        return result;
     }
 
-    void addWarning(String msg) {
-        boolean seen = false;
+    static void addWarning(List<String> warnings, String msg) {
         for (String w : warnings) {
-            if (w.equals(msg)) { seen = true; break; }
+            if (w.equals(msg)) {
+                return;
+            }
         }
-        if (!seen) warnings.add(msg);
+        warnings.add(msg);
     }
 
     long tally(int threads) throws Exception {
-        totals.clear(); overweightContainers = 0; warnings.clear();
+        TallyResult result = new TallyResult();
         ExecutorService pool = Executors.newFixedThreadPool(threads);
-        for (Path f : listData()) pool.execute(() -> processFile(f));
+        List<Future<FileTally>> futures = new ArrayList<>();
+        for (Path f : listData()) {
+            final Path file = f;
+            futures.add(pool.submit(() -> processFile(file)));
+        }
         pool.shutdown();
-        pool.awaitTermination(1, TimeUnit.MINUTES);
-        long grand = 0;
-        for (long v : totals.values()) grand += v;
-        return grand;
+        if (!pool.awaitTermination(1, TimeUnit.MINUTES)) {
+            pool.shutdownNow();
+            throw new RuntimeException("Tally timed out after 1 minute");
+        }
+        for (Future<FileTally> future : futures) {
+            result.add(future.get());
+        }
+        totals = result.totalsByVessel;
+        overweightContainers = result.overweightContainers;
+        warnings = result.warnings;
+        return result.grandTotal();
     }
 
     void runOnce() throws Exception {
@@ -155,15 +215,26 @@ public class BatchTally {
         for (int i = 0; i < runs; i++) {
             int before = crashedWorkers.get();
             BatchTally job = new BatchTally();
-            long grand = job.tally(threads);
-            boolean crashed = crashedWorkers.get() > before;
-            boolean bad = grand != expGrand || job.overweightContainers != expScalar || job.warnings.size() != expWarnings;
-            if (crashed) crashedRuns++;
-            if (bad) wrong++;
-            if ((crashed || bad) && shown++ < 10) {
-                System.out.println("run " + i + ": grand " + grand + " (expected " + expGrand + "), overweight containers "
-                        + job.overweightContainers + " (expected " + expScalar + "), overweight flags " + job.warnings.size()
-                        + " (expected " + expWarnings + ")" + (crashed ? ", a worker thread crashed" : ""));
+            try {
+                long grand = job.tally(threads);
+                boolean crashed = crashedWorkers.get() > before;
+                boolean bad = grand != expGrand || job.overweightContainers != expScalar || job.warnings.size() != expWarnings;
+                if (crashed) crashedRuns++;
+                if (bad) wrong++;
+                if ((crashed || bad) && shown++ < 10) {
+                    System.out.println("run " + i + ": grand " + grand + " (expected " + expGrand + "), overweight containers "
+                            + job.overweightContainers + " (expected " + expScalar + "), overweight flags " + job.warnings.size()
+                            + " (expected " + expWarnings + ")" + (crashed ? ", a worker thread crashed" : ""));
+                }
+            } catch (Exception ex) {
+                boolean crashed = crashedWorkers.get() > before;
+                crashedRuns++;
+                wrong++;
+                if (shown++ < 10) {
+                    String msg = ex.getCause() != null ? ex.getCause().toString() : ex.toString();
+                    System.out.println("run " + i + ": failed (" + msg + ")"
+                            + (crashed ? ", a worker thread crashed" : ""));
+                }
             }
         }
         System.out.println("--- " + runs + " runs on " + threads + " threads: " + wrong + " wrong, "
