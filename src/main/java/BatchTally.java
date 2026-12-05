@@ -26,6 +26,46 @@ public class BatchTally {
     static final AtomicInteger READERS_OPENED = new AtomicInteger();
     static final AtomicInteger READERS_CLOSED = new AtomicInteger();
 
+    /**
+     * Consignment types and their weight rules.
+     *
+     * <p>Single source of truth for manifest parsing and overweight limits.
+     * To add a new type (e.g. TRANSHIPMENT), add one enum constant with its
+     * manifest token and weight limit; parsing and overweight checks will apply
+     * automatically.
+     */
+    enum ConsignmentType {
+        DOMESTIC(28_000),
+        EXPORT(26_000);
+
+        private final long weightLimitKg;
+
+        ConsignmentType(long weightLimitKg) {
+            this.weightLimitKg = weightLimitKg;
+        }
+
+        long weightLimitKg() {
+            return weightLimitKg;
+        }
+
+        boolean isOverweight(long weightKg) {
+            return weightKg > weightLimitKg;
+        }
+
+        String warningLabel() {
+            return name().toLowerCase(java.util.Locale.ROOT) + " limit " + weightLimitKg;
+        }
+
+        static ConsignmentType fromManifestToken(String token) {
+            for (ConsignmentType type : values()) {
+                if (type.name().equals(token)) {
+                    return type;
+                }
+            }
+            throw new IllegalArgumentException("Unknown consignment type: " + token);
+        }
+    }
+
     static final class FileTally {
         final Map<String, Long> totalsByVessel = new HashMap<>();
         long overweightContainers = 0;
@@ -78,32 +118,23 @@ public class BatchTally {
                 lineNo++;
                 final String key;
                 final String id;
-                final String type;
+                final ConsignmentType consignmentType;
                 final long value;
                 try {
                     String[] p = line.split(",");
                     key = p[0];
                     id = p[1];
-                    type = p[2];
+                    consignmentType = ConsignmentType.fromManifestToken(p[2]);
                     value = Long.parseLong(p[3]);
-                    if (!type.equals("DOMESTIC") && !type.equals("EXPORT")) {
-                        throw new IllegalArgumentException("Unknown consignment type: " + type);
-                    }
                 } catch (RuntimeException e) {
                     throw new IllegalArgumentException("Malformed manifest record in " + f + " at line " + lineNo + ": " + line, e);
                 }
 
                 result.totalsByVessel.merge(key, value, Long::sum);
-                if (type.equals("DOMESTIC")) {
-                    if (value > 28000) {
-                        result.overweightContainers++;
-                        addWarning(result.warnings, "Overweight: " + id + " on " + key + ", " + value + " kg (domestic limit 28000)");
-                    }
-                } else if (type.equals("EXPORT")) {
-                    if (value > 26000) {
-                        result.overweightContainers++;
-                        addWarning(result.warnings, "Overweight: " + id + " on " + key + ", " + value + " kg (export limit 26000)");
-                    }
+                if (consignmentType.isOverweight(value)) {
+                    result.overweightContainers++;
+                    addWarning(result.warnings, "Overweight: " + id + " on " + key + ", " + value
+                            + " kg (" + consignmentType.warningLabel() + ")");
                 }
             }
         } catch (IOException e) {
@@ -183,15 +214,15 @@ public class BatchTally {
             String vessel = String.format("VESSEL_%03d", i + 1);
             for (int j = 0; j < RECORDS_PER_FILE; j++) {
                 String container = String.format("DUA%03d-%02d", i + 1, j + 1);
-                boolean export = rnd.nextBoolean();
+                ConsignmentType consignmentType = rnd.nextBoolean() ? ConsignmentType.EXPORT : ConsignmentType.DOMESTIC;
                 long kg = 16000 + rnd.nextInt(10600);
-                long limit = export ? 26000 : 28000;
-                sb.append(vessel).append(',').append(container).append(export ? ",EXPORT," : ",DOMESTIC,").append(kg).append('\n');
+                sb.append(vessel).append(',').append(container).append(',')
+                        .append(consignmentType.name()).append(',').append(kg).append('\n');
                 expectedGrand += kg;
-                if (kg > limit) {
+                if (consignmentType.isOverweight(kg)) {
                     expectedScalar++;
                     expectedWarnings.add("Overweight: " + container + " on " + vessel + ", " + kg + " kg ("
-                            + (export ? "export limit 26000" : "domestic limit 28000") + ")");
+                            + consignmentType.warningLabel() + ")");
                 }
             }
             Files.writeString(DATA.resolve(vessel + "_manifest.log"), sb.toString());
@@ -240,5 +271,8 @@ public class BatchTally {
         System.out.println("--- " + runs + " runs on " + threads + " threads: " + wrong + " wrong, "
                 + crashedRuns + " with a crashed worker, " + (runs - wrong) + " correct");
         System.out.println("--- log readers opened: " + READERS_OPENED.get() + ", closed: " + READERS_CLOSED.get());
+        if (wrong > 0 || crashedRuns > 0 || READERS_OPENED.get() != READERS_CLOSED.get()) {
+            System.exit(1);
+        }
     }
 }
