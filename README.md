@@ -13,10 +13,11 @@ what it reports.
 
 ## Running it
 
-Plain Java, no external dependencies. You need JDK 21. Sample data is already in `data/`.
+The program is plain Java with no runtime dependencies. You need JDK 21. Sample data
+is already in `data/`.
 
 ```bash
-javac -d target/classes src/main/java/BatchTally.java
+javac -d target/classes src/main/java/*.java
 
 # run the job once and print the vessel totals and overweight flags
 java -cp target/classes BatchTally run
@@ -26,13 +27,25 @@ java -cp target/classes BatchTally run
 java -cp target/classes BatchTally stress
 java -cp target/classes BatchTally stress 500 8     # runs, then threads
 
-# regenerate the sample data (optional; rewrites data/ and the expected answer)
-java -cp target/classes BatchTally generate
+# regenerate the sample data (optional; test/tooling source set, rewrites data/ and the expected answer)
+mvn -q test-compile
+java -cp "target/classes:target/test-classes" ManifestGenerator
 ```
 
 Run `stress` first, before changing anything. It is your evidence: note how many runs
 come out wrong, how many had a worker thread crash, and the count of log readers opened
 and closed. Run it again after each fix.
+
+## Tests
+
+Unit tests use JUnit 5 as a test-only dependency and run with Maven:
+
+```bash
+mvn test
+```
+
+The `stress` harness remains the end-to-end check; the unit tests cover the weight
+rules, manifest parsing and result merging.
 
 ## What to hand in
 

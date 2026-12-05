@@ -1,0 +1,71 @@
+import java.io.IOException;
+import java.nio.file.Path;
+
+/** Runs the tally repeatedly and compares results against the expected oracle. */
+final class StressHarness {
+
+    static final int DEFAULT_RUNS = 200;
+    static final int DEFAULT_THREADS = 16;
+    private static final int MAX_SHOWN_FAILURES = 10;
+
+    private StressHarness() {
+    }
+
+    static void run(Path dataDirectory, int runs, int threads) throws IOException {
+        ExpectedTally expected = ExpectedTally.read(dataDirectory.resolve("EXPECTED.txt"));
+        int readersOpened = 0;
+        int readersClosed = 0;
+        int wrongRuns = 0;
+        int runsWithCrashedWorker = 0;
+        int shownFailures = 0;
+
+        for (int run = 0; run < runs; run++) {
+            TallyService tallyService = new TallyService(DefaultConsignmentTypes.REGISTRY);
+            try {
+                TallyResult result = tallyService.tally(dataDirectory, threads);
+                boolean isWrong = result.grandTotal() != expected.grandTotal()
+                        || result.overweightContainers != expected.overweightContainers()
+                        || result.warnings.size() != expected.warningCount();
+                if (isWrong) {
+                    wrongRuns++;
+                }
+                if (isWrong && shownFailures < MAX_SHOWN_FAILURES) {
+                    shownFailures++;
+                    System.out.println("run " + run + ": grand " + result.grandTotal()
+                            + " (expected " + expected.grandTotal()
+                            + "), overweight containers " + result.overweightContainers
+                            + " (expected " + expected.overweightContainers()
+                            + "), overweight flags " + result.warnings.size()
+                            + " (expected " + expected.warningCount() + ")");
+                }
+            } catch (Exception failure) {
+                if (failure instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
+                runsWithCrashedWorker++;
+                wrongRuns++;
+                if (shownFailures < MAX_SHOWN_FAILURES) {
+                    shownFailures++;
+                    String message = failure.getCause() != null
+                            ? failure.getCause().toString()
+                            : failure.toString();
+                    System.out.println("run " + run + ": failed (" + message
+                            + "), a worker thread crashed");
+                }
+            } finally {
+                readersOpened += tallyService.readersOpened();
+                readersClosed += tallyService.readersClosed();
+            }
+        }
+
+        System.out.println("--- " + runs + " runs on " + threads + " threads: "
+                + wrongRuns + " wrong, " + runsWithCrashedWorker
+                + " with a crashed worker, " + (runs - wrongRuns) + " correct");
+        System.out.println("--- log readers opened: " + readersOpened
+                + ", closed: " + readersClosed);
+        if (wrongRuns > 0 || runsWithCrashedWorker > 0
+                || readersOpened != readersClosed) {
+            System.exit(1);
+        }
+    }
+}
