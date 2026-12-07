@@ -1,3 +1,5 @@
+package tally.io;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.io.BufferedReader;
@@ -36,10 +38,8 @@ class ManifestLogReaderTest {
 
         try (BufferedReader first = logReader.open(manifest);
                 BufferedReader second = logReader.open(manifest)) {
-            assertEquals(
-                    "VESSEL_002,DUA002-01,EXPORT,26000", first.readLine());
-            assertEquals(
-                    "VESSEL_002,DUA002-01,EXPORT,26000", second.readLine());
+            assertEquals("VESSEL_002,DUA002-01,EXPORT,26000", first.readLine());
+            assertEquals("VESSEL_002,DUA002-01,EXPORT,26000", second.readLine());
         }
 
         assertEquals(2, logReader.openedCount());

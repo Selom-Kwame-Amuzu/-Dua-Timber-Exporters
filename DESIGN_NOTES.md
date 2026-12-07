@@ -38,27 +38,29 @@
 
 **Why:** a partial tally must not look successful; failures are visible and actionable.
 
-### 4. `ConsignmentType` enum as single source of truth (extensibility)
+### 4. `ConsignmentType` as single source of truth (extensibility)
 **Problem:** DOMESTIC/EXPORT rules were duplicated string/limit checks.
 
-**Chosen approach:** nested `ConsignmentType` enum with limit and parsing:
-- `DOMESTIC(28_000)`, `EXPORT(26_000)`
-- `fromManifestToken(...)` parses/validates tokens (unknown => fail fast)
-- `isOverweight(...)` and `warningLabel()` centralize rule/format
+**Chosen approach:** a `ConsignmentType` rule interface (shared default overweight/label logic) with concrete type classes and a registry:
+- `DomesticConsignment` (`DOMESTIC`, 28_000 kg), `ExportConsignment` (`EXPORT`, 26_000 kg)
+- `ConsignmentTypes.fromManifestToken(...)` parses/validates tokens (unknown => fail fast via typed exception)
+- `ConsignmentType.isOverweight(...)` and `warningLabel()` centralize rule/format
+- `DefaultConsignmentTypes` is the composition/wiring point; services accept injected `ConsignmentTypes`
 
 **How TRANSHIPMENT is added safely:**
-1. Add one enum constant: `TRANSHIPMENT(<weightLimitKg>)`.
-2. No parsing/overweight/warning-logic changes required because all call sites use the enum.
-3. Unknown/mistyped tokens fail fast; centralized rule avoids silently missed limit checks.
+1. Add one concrete class (e.g. `TranshipmentConsignment`) with its token/limit.
+2. Register it in `DefaultConsignmentTypes.REGISTRY`.
+3. No parsing/overweight/warning-logic changes required because call sites use the `ConsignmentType` abstraction.
+4. Unknown/mistyped tokens fail fast; centralized rule avoids silently missed limit checks.
 
-This keeps "every place needing a change" to the enum definition.
+This keeps the type-specific change local (new class + registry wiring), with no scattered limit checks.
 
-### 5. Improvement beyond brief: CI-friendly stress exit code
-**Change:** `stress` exits non-zero when any run is wrong, any worker run crashes/fails, or opened/closed reader counts mismatch.
+### 5. Improvement beyond brief: diagnosable stress failures
+**Change:** stress now prints stack traces for failed/crashed runs (limited to shown failures) and routes report output through a single output sink. Domain-specific exceptions (`UnknownConsignmentTypeException`, `MalformedManifestRecordException`, `ManifestReadException`, etc.) preserve file/line/cause context.
 
-**Why it matters:** makes correctness regression-detectable in CI/scripts (machine-verifiable), protecting future changes (including adding `TRANSHIPMENT`) from reintroducing silent under-load failures.
+**Why it matters:** when a run crashes under load, a one-line summary is not enough to debug; the stack trace and typed cause make failures actionable. The stress command also preserves a non-zero exit status on wrong/crashed/leaking runs so CI/scripts can detect regressions.
 
 ## Output/behavior compatibility
 - `run` output format/values preserved.
-- Stress summary format preserved; added non-zero exit status only on failure.
-- Data generation logic preserved (same seed/rules/output).
+- Stress summary format preserved; stress still exits non-zero on wrong/crashed/leaking runs.
+- Data generation logic preserved (same seed/rules/output), moved to test/tooling (`tally.app.ManifestGenerator`).

@@ -1,19 +1,27 @@
+package tally.io;
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.nio.file.Path;
 
+import tally.exception.MalformedManifestRecordException;
+import tally.exception.ManifestReadException;
+import tally.model.ConsignmentTypes;
+import tally.model.FileTally;
+import tally.model.ManifestRecord;
+
 /** Reads and parses a single manifest log into a local {@link FileTally}. */
-final class ManifestReader {
+public final class ManifestReader {
 
     private final ManifestLogReader logReader;
     private final ConsignmentTypes consignmentTypes;
 
-    ManifestReader(ManifestLogReader logReader, ConsignmentTypes consignmentTypes) {
+    public ManifestReader(ManifestLogReader logReader, ConsignmentTypes consignmentTypes) {
         this.logReader = logReader;
         this.consignmentTypes = consignmentTypes;
     }
 
-    FileTally read(Path manifest) throws IOException {
+    public FileTally read(Path manifest) throws IOException {
         FileTally result = new FileTally();
         try (BufferedReader reader = logReader.open(manifest)) {
             String line;
@@ -21,22 +29,21 @@ final class ManifestReader {
             while ((line = reader.readLine()) != null) {
                 lineNumber++;
                 ManifestRecord record = parseLine(manifest, lineNumber, line);
-                result.totalsByVessel.merge(record.vessel(), record.weightKg(), Long::sum);
+                result.totalsByVessel.merge(record.vessel(), record.weightKg(), Math::addExact);
                 if (record.isOverweight()) {
                     result.overweightContainers++;
                     result.warnings.add(record.overweightWarning());
                 }
             }
         } catch (IOException e) {
-            throw new IOException(
-                    "Could not read manifest " + manifest + ": " + e.getMessage(), e);
+            throw new ManifestReadException(manifest, e);
         }
         return result;
     }
 
     private ManifestRecord parseLine(Path manifest, int lineNumber, String line) {
         try {
-            String[] fields = line.split(",");
+            String[] fields = line.split(",", -1);
             if (fields.length != 4) {
                 throw new IllegalArgumentException(
                         "Expected 4 fields but found " + fields.length);
@@ -47,10 +54,7 @@ final class ManifestReader {
                     consignmentTypes.fromManifestToken(fields[2]),
                     Long.parseLong(fields[3]));
         } catch (RuntimeException e) {
-            throw new IllegalArgumentException(
-                    "Malformed manifest record in " + manifest + " at line "
-                            + lineNumber + ": " + line,
-                    e);
+            throw new MalformedManifestRecordException(manifest, lineNumber, line, e);
         }
     }
 }

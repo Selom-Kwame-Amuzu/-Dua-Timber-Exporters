@@ -6,10 +6,12 @@ your work is assessed.
 
 ## What this is
 
-This is the tally that reads the port's manifests, one per vessel, totals the weight loaded on each vessel and flags every container over its legal limit. It passes casual use, but under load it is unreliable: the totals are
-sometimes wrong, now and then it crashes, and it leaks resources the longer it runs.
-Your job is to work out why, fix it properly, and prove it is fixed, without changing
-what it reports.
+This is the tally that reads the port's manifests, one per vessel, totals the weight loaded on each vessel, and flags every container over its legal limit. The corrected version produces the expected totals under load, fails fast on malformed input, and closes manifest readers deterministically.
+
+Supporting documents:
+- [`DIAGNOSIS.md`](DIAGNOSIS.md) — pre-fix stress evidence and root-cause diagnosis.
+- [`DESIGN_NOTES.md`](DESIGN_NOTES.md) — fix rationale and safe extension point for `TRANSHIPMENT`.
+- [`STRESS_EVIDENCE.md`](STRESS_EVIDENCE.md) — before/after stress evidence.
 
 ## Running it
 
@@ -17,19 +19,19 @@ The program is plain Java with no runtime dependencies. You need JDK 21. Sample 
 is already in `data/`.
 
 ```bash
-javac -d target/classes src/main/java/*.java
+javac -d target/classes $(find src/main/java -name "*.java")
 
 # run the job once and print the vessel totals and overweight flags
-java -cp target/classes BatchTally run
+java -cp target/classes tally.app.BatchTally run
 
 # reproduce the failures: runs the job many times and compares each result
 # with the known correct answer (default 200 runs on 16 threads)
-java -cp target/classes BatchTally stress
-java -cp target/classes BatchTally stress 500 8     # runs, then threads
+java -cp target/classes tally.app.BatchTally stress
+java -cp target/classes tally.app.BatchTally stress 500 8     # runs, then threads
 
 # regenerate the sample data (optional; test/tooling source set, rewrites data/ and the expected answer)
 mvn -q test-compile
-java -cp "target/classes:target/test-classes" ManifestGenerator
+java -cp "target/classes:target/test-classes" tally.app.ManifestGenerator
 ```
 
 Run `stress` first, before changing anything. It is your evidence: note how many runs

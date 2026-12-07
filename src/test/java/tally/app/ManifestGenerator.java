@@ -1,3 +1,5 @@
+package tally.app;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -7,12 +9,15 @@ import java.util.Random;
 import java.util.Set;
 import java.util.stream.Stream;
 
+import tally.interfaces.ConsignmentType;
+import tally.model.DefaultConsignmentTypes;
+
 /**
  * Test/tooling utility that regenerates sample manifest data and EXPECTED.txt.
  *
  * <p>Not part of production runtime code.
  */
-final class ManifestGenerator {
+public final class ManifestGenerator {
 
     private static final int VESSEL_COUNT = 150;
     private static final int CONTAINERS_PER_VESSEL = 60;

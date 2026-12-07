@@ -1,6 +1,14 @@
+package tally.interfaces;
+
 import java.util.Locale;
 
-sealed interface ConsignmentType permits DomesticConsignment, ExportConsignment {
+/**
+ * Consignment weight-rule contract.
+ *
+ * <p>To add a new type (e.g. TRANSHIPMENT), add one concrete class and register it in
+ * {@link tally.model.DefaultConsignmentTypes}.
+ */
+public interface ConsignmentType {
 
     String manifestToken();
 

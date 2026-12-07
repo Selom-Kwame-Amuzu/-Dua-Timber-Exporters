@@ -1,17 +1,26 @@
+package tally.app;
+
 import java.io.IOException;
+import java.io.PrintStream;
 import java.nio.file.Path;
 
-/** Runs the tally repeatedly and compares results against the expected oracle. */
-final class StressHarness {
+import tally.model.DefaultConsignmentTypes;
+import tally.model.ExpectedTally;
+import tally.model.TallyResult;
+import tally.service.TallyService;
 
-    static final int DEFAULT_RUNS = 200;
-    static final int DEFAULT_THREADS = 16;
+/** Runs the tally repeatedly and compares results against the expected oracle. */
+public final class StressHarness {
+
+    public static final int DEFAULT_RUNS = 200;
+    public static final int DEFAULT_THREADS = 16;
     private static final int MAX_SHOWN_FAILURES = 10;
+    private static final PrintStream OUT = System.out;
 
     private StressHarness() {
     }
 
-    static void run(Path dataDirectory, int runs, int threads) throws IOException {
+    public static void run(Path dataDirectory, int runs, int threads) throws IOException {
         ExpectedTally expected = ExpectedTally.read(dataDirectory.resolve("EXPECTED.txt"));
         int readersOpened = 0;
         int readersClosed = 0;
@@ -31,7 +40,7 @@ final class StressHarness {
                 }
                 if (isWrong && shownFailures < MAX_SHOWN_FAILURES) {
                     shownFailures++;
-                    System.out.println("run " + run + ": grand " + result.grandTotal()
+                    OUT.println("run " + run + ": grand " + result.grandTotal()
                             + " (expected " + expected.grandTotal()
                             + "), overweight containers " + result.overweightContainers
                             + " (expected " + expected.overweightContainers()
@@ -49,8 +58,9 @@ final class StressHarness {
                     String message = failure.getCause() != null
                             ? failure.getCause().toString()
                             : failure.toString();
-                    System.out.println("run " + run + ": failed (" + message
+                    OUT.println("run " + run + ": failed (" + message
                             + "), a worker thread crashed");
+                    failure.printStackTrace(OUT);
                 }
             } finally {
                 readersOpened += tallyService.readersOpened();
@@ -58,10 +68,10 @@ final class StressHarness {
             }
         }
 
-        System.out.println("--- " + runs + " runs on " + threads + " threads: "
+        OUT.println("--- " + runs + " runs on " + threads + " threads: "
                 + wrongRuns + " wrong, " + runsWithCrashedWorker
                 + " with a crashed worker, " + (runs - wrongRuns) + " correct");
-        System.out.println("--- log readers opened: " + readersOpened
+        OUT.println("--- log readers opened: " + readersOpened
                 + ", closed: " + readersClosed);
         if (wrongRuns > 0 || runsWithCrashedWorker > 0
                 || readersOpened != readersClosed) {

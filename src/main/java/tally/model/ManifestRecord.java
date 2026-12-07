@@ -1,15 +1,19 @@
+package tally.model;
+
+import tally.interfaces.ConsignmentType;
+
 /** One parsed manifest line. */
-record ManifestRecord(
+public record ManifestRecord(
         String vessel,
         String container,
         ConsignmentType consignmentType,
         long weightKg) {
 
-    boolean isOverweight() {
+    public boolean isOverweight() {
         return consignmentType.isOverweight(weightKg);
     }
 
-    String overweightWarning() {
+    public String overweightWarning() {
         return "Overweight: " + container + " on " + vessel + ", "
                 + weightKg + " kg (" + consignmentType.warningLabel() + ")";
     }

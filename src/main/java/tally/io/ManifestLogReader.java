@@ -1,3 +1,5 @@
+package tally.io;
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -14,12 +16,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  * the worker threads of a single tally run. They exist so the stress harness can
  * show that every reader is closed.
  */
-final class ManifestLogReader {
+public final class ManifestLogReader {
 
     private final AtomicInteger readersOpened = new AtomicInteger();
     private final AtomicInteger readersClosed = new AtomicInteger();
 
-    BufferedReader open(Path manifest) throws IOException {
+    public BufferedReader open(Path manifest) throws IOException {
         readersOpened.incrementAndGet();
         return new CountingBufferedReader(
                 new InputStreamReader(
@@ -27,25 +29,30 @@ final class ManifestLogReader {
                 readersClosed);
     }
 
-    int openedCount() {
+    public int openedCount() {
         return readersOpened.get();
     }
 
-    int closedCount() {
+    public int closedCount() {
         return readersClosed.get();
     }
 
     private static final class CountingBufferedReader extends BufferedReader {
 
         private final AtomicInteger readersClosed;
+        private boolean closed;
 
-        private CountingBufferedReader(Reader reader, AtomicInteger readersClosed) {
-            super(reader);
+        CountingBufferedReader(Reader in, AtomicInteger readersClosed) {
+            super(in);
             this.readersClosed = readersClosed;
         }
 
         @Override
         public void close() throws IOException {
+            if (closed) {
+                return;
+            }
+            closed = true;
             try {
                 super.close();
             } finally {

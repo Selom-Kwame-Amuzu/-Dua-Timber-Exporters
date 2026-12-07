@@ -1,3 +1,5 @@
+package tally.io;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -11,6 +13,9 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import tally.app.TallyApplication;
+import tally.model.FileTally;
+
 class ManifestProcessingTest {
 
     @TempDir
@@ -23,7 +28,7 @@ class ManifestProcessingTest {
                 "VESSEL_001,DUA001-01,EXPORT,26001\n"
                         + "VESSEL_001,DUA001-02,DOMESTIC,28000\n");
 
-        FileTally tally = new BatchTally().processFile(manifest);
+        FileTally tally = new TallyApplication().processFile(manifest);
 
         assertEquals(Map.of("VESSEL_001", 54_001L), tally.totalsByVessel);
         assertEquals(1L, tally.overweightContainers);
@@ -34,26 +39,29 @@ class ManifestProcessingTest {
 
     @Test
     void reportsFileAndLineForMalformedRecord() throws IOException {
-        Path manifest = tempDirectory.resolve("VESSEL_002_manifest.log");
-        Files.writeString(manifest, "VESSEL_002,DUA002-01,EXPORT,not-a-number\n");
+        Path manifest = tempDirectory.resolve("VESSEL_009_manifest.log");
+        Files.writeString(manifest,
+                "VESSEL_009,DUA009-01,EXPORT,26000\n"
+                        + "VESSEL_009,DUA009-02,DOMESTIC,not-a-number\n");
 
         IllegalArgumentException failure = assertThrows(
                 IllegalArgumentException.class,
-                () -> new BatchTally().processFile(manifest));
+                () -> new TallyApplication().processFile(manifest));
 
-        assertTrue(failure.getMessage().contains(manifest.toString()));
-        assertTrue(failure.getMessage().contains("line 1"));
+        assertTrue(failure.getMessage().contains("VESSEL_009_manifest.log"));
+        assertTrue(failure.getMessage().contains("line 2"));
+        assertTrue(failure.getMessage().contains("not-a-number"));
     }
 
     @Test
-    void rejectsRecordWithMissingFields() throws IOException {
-        Path manifest = tempDirectory.resolve("VESSEL_003_manifest.log");
-        Files.writeString(manifest, "VESSEL_003,DUA003-01,EXPORT\n");
+    void reportsUnknownConsignmentType() throws IOException {
+        Path manifest = tempDirectory.resolve("VESSEL_010_manifest.log");
+        Files.writeString(manifest, "VESSEL_010,DUA010-01,REEFER,1000\n");
 
         IllegalArgumentException failure = assertThrows(
                 IllegalArgumentException.class,
-                () -> new BatchTally().processFile(manifest));
+                () -> new TallyApplication().processFile(manifest));
 
-        assertTrue(failure.getMessage().contains("line 1"));
+        assertTrue(failure.getMessage().contains("REEFER"));
     }
 }

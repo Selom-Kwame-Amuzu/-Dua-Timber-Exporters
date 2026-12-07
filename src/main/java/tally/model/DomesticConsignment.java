@@ -1,4 +1,8 @@
-final class DomesticConsignment implements ConsignmentType {
+package tally.model;
+
+import tally.interfaces.ConsignmentType;
+
+public final class DomesticConsignment implements ConsignmentType {
 
     @Override
     public String manifestToken() {
