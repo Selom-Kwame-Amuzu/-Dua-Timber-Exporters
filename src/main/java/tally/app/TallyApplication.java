@@ -1,7 +1,6 @@
 package tally.app;
 
 import java.io.IOException;
-import java.io.PrintStream;
 import java.nio.file.Path;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
@@ -19,19 +18,13 @@ public final class TallyApplication {
     private static final int SAMPLE_WARNING_COUNT = 5;
 
     private final TallyService tallyService;
-    private final PrintStream out;
 
     public TallyApplication() {
-        this(new TallyService(DefaultConsignmentTypes.REGISTRY), System.out);
+        this(new TallyService(DefaultConsignmentTypes.REGISTRY));
     }
 
     public TallyApplication(TallyService tallyService) {
-        this(tallyService, System.out);
-    }
-
-    public TallyApplication(TallyService tallyService, PrintStream out) {
         this.tallyService = tallyService;
-        this.out = out;
     }
 
     public FileTally processFile(Path manifest) throws IOException {
@@ -46,12 +39,12 @@ public final class TallyApplication {
     public void runOnce()
             throws IOException, InterruptedException, ExecutionException, TimeoutException {
         TallyResult result = tally(DEFAULT_TALLY_THREADS);
-        out.println(result.totalsByVessel.size() + " vessels loaded, "
+        System.out.println(result.totalsByVessel.size() + " vessels loaded, "
                 + result.grandTotal() + " kg in total.");
-        out.println(result.overweightContainers
+        System.out.println(result.overweightContainers
                 + " containers over their legal limit, for example:");
         result.warnings.stream().limit(SAMPLE_WARNING_COUNT)
-                .forEach(warning -> out.println("  " + warning));
+                .forEach(warning -> System.out.println("  " + warning));
     }
 
     public int readersOpened() {
